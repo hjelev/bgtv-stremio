@@ -1,99 +1,94 @@
 'use strict';
 
 const axios = require('axios');
+const zlib = require('zlib');
 const { channelKey } = require('./scraper');
 
-// XMLTV guides from open-epg.com. bulgaria2 has the widest coverage and the
-// cleanest titles; bulgaria1 fills in channels it lacks (e.g. AXN).
-const SOURCES = {
-  2: 'https://www.open-epg.com/files/bulgaria2.xml',
-  1: 'https://www.open-epg.com/files/bulgaria1.xml',
-};
+// XMLTV guide from open-epg.com (gzipped, ~12 MB unpacked). The free files may
+// be downloaded 20 times a day, so keep the refresh interval generous.
+const SOURCE = 'https://www.open-epg.com/files/bulgaria.xml.gz';
 const HEADERS = {
   'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
 };
 const REFRESH_MS = 6 * 60 * 60 * 1000;
-const RETRY_MS = 10 * 60 * 1000;
+const RETRY_MS = 30 * 60 * 1000;
 
-// channelKey(slug) -> channel id in [bulgaria2, bulgaria1]
+// channelKey(slug) -> guide channel ids, best first. The guide lists several
+// feeds for many channels; later ones fill in when the first has no programme.
 const CHANNELS = {
-  '24-kitchen': ['24 Kitchen HD.bg', '24kitchen.bg'],
-  '78-tv': ['7/8 TV HD.bg'],
-  'axn': [null, 'AXN.bg'],
-  'axn-black': [null, 'AXN Black.bg'],
-  'axn-white': [null, 'AXN White.bg'],
-  'bloomberg-tv': ['Bloomberg BG.bg', 'Bloomberg TV Bulgaria.bg'],
-  'bnt-1': ['БНТ 1 HD.bg', 'БНТ1.bg'],
-  'bnt-2': ['БНТ 2 HD.bg', 'БНТ2.bg'],
-  'bnt-3': ['БНТ 3 HD.bg', 'БНТ HD.bg'],
-  'bnt-4': ['БНТ 4 HD.bg', 'БНТ Свят.bg'],
-  'btv': ['bTV HD.bg', 'bTV.bg'],
-  'btv-action': ['bTV Action HD.bg', 'bTV Action.bg'],
-  'btv-cinema': ['bTV Cinema HD.bg', 'bTV Cinema.bg'],
-  'btv-comedy': ['bTV Comedy HD.bg', 'bTV Comedy.bg'],
-  'btv-story': ['bTV Story HD.bg', 'bTV Story.bg'],
-  'bulgaria-on-air': ['BulgariaOnAir HD.bg', 'България он еър.bg'],
-  'cartoon-network': ['Cartoon Network.bg', 'Cartoon Network.bg'],
-  'city-tv': ['City TV HD.bg'],
-  'code-fashion-tv': ['Code Fashion TV.bg'],
-  'diema': ['Diema HD.bg', 'Диема.bg'],
-  'diema-family': ['Diema Family HD.bg', 'Диема Фемили.bg'],
-  'diema-sport': ['Diema Sport HD.bg', 'Diema Sport HD.bg'],
-  'diema-sport-2': ['Diema Sport 2 HD.bg', 'Diema Sport 2 HD.bg'],
-  'diema-sport-3': ['Diema Sport 3 HD.bg', 'Diema Sport 3.bg'],
-  'discovery-channel': ['Discovery HD.bg', 'Discovery Channel.bg'],
-  'disney-channel': ['Disney.bg', 'Disney Channel.bg'],
-  'dstv': ['DSTV HD.bg'],
-  'e-kids': ['E-Kids.bg', 'EKids.bg'],
-  'epic-drama': ['Epic Drama HD.bg', 'Epic Drama.bg'],
-  'euronews-bulgaria': ['Euronews BG HD.bg'],
-  'eurosport-1': ['Eurosport 1 HD.bg', 'Eurosport.bg'],
-  'eurosport-2': ['Eurosport 2 HD.bg', 'Eurosport 2.bg'],
-  'evrokom': ['Евроком HD.bg', 'Евроком НКТВ.bg'],
+  '24-kitchen': ['24Kitchen.bg'],
+  '78-tv': ['78TV.bg'],
+  'axn': ['AXN.bg', 'AXNBG.bg'],
+  'axn-black': ['AXNBlack.bg'],
+  'axn-white': ['AXNWhite.bg'],
+  'bloomberg-tv': ['BloombergTVBulgaria.bg'],
+  'bnt-1': ['BNT1.bg'],
+  'bnt-2': ['BNT2.bg'],
+  'bnt-3': ['BNT3.bg', 'BNT.bg'],
+  'bnt-4': ['BNT4.bg', 'BNTSvyat.bg'],
+  'btv': ['bTV.bg', 'bTVBG.bg'],
+  'btv-action': ['bTVAction.bg'],
+  'btv-cinema': ['bTVCinema.bg'],
+  'btv-comedy': ['bTVComedy.bg'],
+  'btv-story': ['bTVStory.bg'],
+  'bulgaria-on-air': ['BulgariaOnAir.bg', 'BlgariyaOnEr.bg'],
+  'cartoon-network': ['CartoonNetworkBulgariaRu.bg', 'CartoonNetworkEn.bg'],
+  'city-tv': ['CityTV.bg'],
+  'code-fashion-tv': ['CodeFashionTV.bg'],
+  'diema': ['Diema.bg'],
+  'diema-family': ['DiemaFamily.bg', 'DiemaFemili.bg'],
+  'diema-sport': ['DiemaSport.bg'],
+  'diema-sport-2': ['DiemaSport2.bg'],
+  'diema-sport-3': ['DiemaSport3.bg'],
+  'discovery-channel': ['Discovery.bg'],
+  'disney-channel': ['DisneyChannelEn.bg', 'DisneyRu.bg'],
+  'dstv': ['DSTV.bg'],
+  'e-kids': ['EKids.bg'],
+  'epic-drama': ['EpicDrama.bg'],
+  'euronews-bulgaria': ['EuronewsBulgariaRu.bg', 'EuronewsBGRu.bg'],
+  'eurosport-1': ['Eurosport1.bg', 'Eurosport.bg'],
+  'eurosport-2': ['Eurosport2.bg'],
+  'evrokom': ['Evrokom.bg', 'Eurocom.bg', 'EvrokomNKTV.bg'],
   'folklor-tv': ['Folklor.bg'],
-  'food-network': ['Food Network HD.bg', 'Food Network HD.bg'],
-  'id-xtra': ['ID HD.bg', 'Investigation Discovery.bg'],
-  'kanal-3': ['Kanal 3 HD.bg'],
-  'kino-nova': ['Kino Nova HD.bg', 'KinoNova.bg'],
-  'max-one': ['MAX One HD.bg'],
-  'max-sport-1': ['MAX Sport 1 HD.bg', 'MAX Sport 1.bg'],
-  'max-sport-2': ['MAX Sport 2 HD.bg', 'MAX Sport 2.bg'],
-  'max-sport-3': ['MAX Sport 3 HD.bg', 'MAX Sport 3.bg'],
-  'max-sport-4': ['MAX Sport 4 HD.bg', 'MAX Sport 4.bg'],
-  'nat-geo': ['Nat Geo HD.bg', 'National Geographic Channel.bg'],
-  'nat-geo-wild': ['NG Wild HD.bg', 'Nat Geo Wild.bg'],
-  'nick-jr': ['Nick Junior.bg', 'Nick Jr..bg'],
-  'nickelodeon': ['Nickelodeon.bg', 'Nickelodeon.bg'],
+  'food-network': ['FoodNetwork.bg'],
+  'id-xtra': ['ID.bg', 'InvestigationDiscovery.bg'],
+  'kanal-3': ['Kanal3.bg'],
+  'kino-nova': ['KinoNova.bg'],
+  'max-one': ['MAXOne.bg'],
+  'max-sport-1': ['MAXSport1.bg'],
+  'max-sport-2': ['MAXSport2.bg'],
+  'max-sport-3': ['MAXSport3.bg'],
+  'max-sport-4': ['MAXSport4.bg'],
+  'nat-geo': ['NatGeo.bg', 'NationalGeographicBG.bg'],
+  'nat-geo-wild': ['NatGeoWild.bg', 'NGWild.bg'],
+  'nick-jr': ['NickJunior.bg', 'NickJr.bg'],
+  'nickelodeon': ['Nickelodeon.bg'],
   'nicktoons': ['Nicktoons.bg'],
-  'nova-news': ['Nova News HD.bg', 'NOVANEWS.bg'],
-  'nova-sport': ['Nova Sport HD.bg', 'Нова Спорт.bg'],
-  'nova-tv': ['NOVA HD.bg', 'Нова телевизия.bg'],
-  'planeta': ['Планета HD.bg', 'Планета HD.bg'],
-  'planeta-folk': ['Планета Фолк HD.bg', 'Планета Фолк.bg'],
-  'ring-bg': ['Ring HD.bg', 'RING.bg'],
-  'rodina-tv': ['Rodina TV.bg'],
-  'skat': ['СКАТ.bg', 'СКАТ.bg'],
-  'star-channel': ['STAR Channel HD.bg', 'StarChannel.bg'],
-  'star-crime': ['STAR Crime HD.bg', 'StarCrime.bg'],
-  'star-life': ['STAR Life HD.bg', 'StarLife.bg'],
-  'the-voice': ['The Voice HD.bg', 'The Voice.bg'],
-  'tiankov-tv': ['Тянков Фолк.bg'],
-  'tlc': ['TLC HD.bg', 'TLC Balkans.bg'],
-  'travel-channel': ['Travel Channel HD.bg', 'Travel Channel.bg'],
-  'travel-tv': ['Travel TV.bg'],
-  'tv-1': ['TV 1 HD.bg', 'TV1.bg'],
-  'viasat-explore': ['ViasatExplore HD.bg', 'Viasat Explorer.bg'],
+  'nova-news': ['NovaNews.bg'],
+  'nova-sport': ['NovaSport.bg'],
+  'nova-tv': ['NOVA.bg', 'NOVATV.bg', 'NovaTeleviziya.bg'],
+  'planeta': ['PlanetaEn.bg', 'PlanetaRu.bg'],
+  'planeta-folk': ['PlanetaFolk.bg'],
+  'ring-bg': ['RingBg.bg', 'Ring.bg'],
+  'rodina-tv': ['RodinaTV.bg'],
+  'skat': ['SKATRu.bg', 'SkatTVEn.bg'],
+  'star-channel': ['STARChannel.bg'],
+  'star-crime': ['STARCrime.bg'],
+  'star-life': ['STARLife.bg'],
+  'the-voice': ['TheVoice.bg'],
+  'tiankov-tv': ['TyankovFolk.bg'],
+  'tlc': ['TLC.bg', 'TLCBalkans.bg'],
+  'travel-channel': ['TravelChannel.bg'],
+  'travel-tv': ['TravelTV.bg'],
+  'tv-1': ['TV1.bg', 'TV1BG.bg'],
+  'viasat-explore': ['ViasatExplore.bg'],
   'vtk': ['VTK.bg'],
 };
 
-const WANTED = { 2: new Set(), 1: new Set() };
-for (const [id2, id1] of Object.values(CHANNELS)) {
-  if (id2) WANTED[2].add(id2);
-  if (id1) WANTED[1].add(id1);
-}
+const WANTED = new Set(Object.values(CHANNELS).flat());
 
-// Per source: channel id -> programmes sorted by start ({ start, stop, title, desc }, times in ms)
-const guides = { 2: new Map(), 1: new Map() };
+// channel id -> programmes sorted by start ({ start, stop, title, desc }, times in ms)
+let guide = new Map();
 
 function decodeEntities(s) {
   return s
@@ -107,7 +102,7 @@ function decodeEntities(s) {
 }
 
 function cleanText(s) {
-  // bulgaria1 leaves dangling separators behind ("Вкусна Коледа -")
+  // some feeds leave dangling separators behind ("Вкусна Коледа -")
   return decodeEntities(s || '').replace(/\s+/g, ' ').replace(/\s+-\s*$/, '').trim();
 }
 
@@ -141,32 +136,35 @@ function parseGuide(xml, wanted) {
   return guide;
 }
 
-async function refreshSource(key) {
+async function refresh() {
   let delay = REFRESH_MS;
   try {
-    const resp = await axios.get(SOURCES[key], { headers: HEADERS, timeout: 60000, responseType: 'text' });
-    const guide = parseGuide(resp.data, WANTED[key]);
-    if (!guide.size) throw new Error('no programmes found');
-    guides[key] = guide;
-    console.log(`EPG: loaded ${guide.size} channels from ${SOURCES[key]}`);
+    const resp = await axios.get(SOURCE, { headers: HEADERS, timeout: 60000, responseType: 'arraybuffer' });
+    let data = Buffer.from(resp.data);
+    if (data[0] === 0x1f && data[1] === 0x8b) data = zlib.gunzipSync(data);
+    const parsed = parseGuide(data.toString('utf8'), WANTED);
+    if (!parsed.size) throw new Error('no programmes found');
+    guide = parsed;
+    console.log(`EPG: loaded ${parsed.size} channels from ${SOURCE}`);
   } catch (err) {
-    // Keep serving the previous guide and try again soon
-    console.error(`EPG error (${SOURCES[key]}):`, err.message);
+    // Keep serving the previous guide and try again later
+    console.error(`EPG error (${SOURCE}):`, err.message);
     delay = RETRY_MS;
   }
-  setTimeout(() => refreshSource(key), delay).unref();
+  setTimeout(refresh, delay).unref();
 }
 
 // Loads the guide and keeps it fresh in the background; requests never wait for it.
 function startEpg() {
-  return Promise.all(Object.keys(SOURCES).map(refreshSource));
+  return refresh();
 }
 
 // Returns { now, next } for a site channel slug, or null if nothing is known to be on
 function getNowNext(slug, at = Date.now()) {
   const key = channelKey(slug);
-  const [id2, id1] = Object.hasOwn(CHANNELS, key) ? CHANNELS[key] : [];
-  for (const list of [guides[2].get(id2), guides[1].get(id1)]) {
+  const ids = Object.hasOwn(CHANNELS, key) ? CHANNELS[key] : [];
+  for (const id of ids) {
+    const list = guide.get(id);
     if (!list) continue;
     const now = list.findLast(p => p.start <= at && at < p.stop);
     if (now) return { now, next: list.find(p => p.start >= now.stop) || null };
