@@ -1,6 +1,6 @@
 # BG Live TV — Stremio Addon
 
-A Stremio addon that scrapes live Bulgarian TV channels from [seirsanduk.online](https://www.seirsanduk.online/) and serves them as a `tv` catalog with playable HLS streams.
+A Stremio addon that scrapes live Bulgarian TV channels from [seirsanduk.us](https://www.seirsanduk.us/) and serves them as a `tv` catalog with playable HLS streams.
 
 ## Features
 
@@ -104,7 +104,7 @@ To install on a TV or another device on the same network, replace `localhost` wi
 
 ### How it works
 
-1. **Catalog handler** — fetches the seirsanduk.online homepage and uses `cheerio` to extract channel names, logos, and slugs from `/<slug>-online` links. Results are cached for 1 hour.
+1. **Catalog handler** — fetches the seirsanduk.us homepage and uses `cheerio` to extract channel names, logos, and slugs from `/<slug>-online` links. Results are cached for 1 hour.
 2. **Meta handler** — returns channel name, poster, and logo when Stremio requests the detail page for a channel.
 3. **Stream handler** — fetches the channel's page and extracts the `.m3u8` URL from the embedded JWPlayer `file:"..."` script via regex. That URL stops working (404) after about 2 hours, so Stremio is given the addon's own `/live/<channel>/index.m3u8` instead.
 4. **Live playlists** — `live.js` fetches the upstream playlist each time the player polls it, renewing the token before it expires or as soon as upstream fails, moves to another CDN host if the current one is down or frozen, and keeps segment numbering continuous if the upstream restarts or changes host. Only playlist text goes through the addon; video segments are loaded straight from the CDN.
