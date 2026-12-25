@@ -5,7 +5,7 @@ const cheerio = require('cheerio');
 const fs = require('fs');
 const path = require('path');
 
-const BASE_URL = 'https://www.seirsanduk.online';
+const BASE_URL = 'https://www.seirsanduk.us';
 const HEADERS = {
   'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
   'Referer': BASE_URL + '/',
@@ -38,8 +38,8 @@ function imageUrl(slug, src) {
 
 let catalogCache = null;
 
-// Channel links look like https://www.seirsanduk.online/<slug>-online
-// (older site layout: //www.seirsanduk.online/?id=<slug>&pass=&hash=)
+// Channel links look like https://www.seirsanduk.us/<slug>-online
+// (older site layout: //www.seirsanduk.us/?id=<slug>&pass=&hash=)
 function channelSlug(href) {
   const match = href.match(/[?&]id=([^&]+)/) || href.match(/(?:^|\/)([^/?#]+)-online\/?(?:[?#]|$)/);
   return match ? match[1] : null;
@@ -97,7 +97,7 @@ async function getChannelById(id) {
 
 async function getStream(channelId) {
   // channelId is the part after "bgtv_"
-  const url = `${BASE_URL}/?id=${channelId}`;
+  const url = `${BASE_URL}/${channelId}-online`;
   const resp = await axios.get(url, { headers: HEADERS, timeout: 15000 });
   const html = resp.data;
 
